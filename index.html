@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f2e9">
+    <meta name="description" content="Pepto brings everyday groceries and good things to your door.">
+    <title>Pepto — little things, delivered</title>
+    <link rel="stylesheet" href="styles.css">
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="header-top">
+        <a class="brand" href="#/" aria-label="Pepto home">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>pepto<span class="brand-period">.</span></span>
+        </a>
+        <button class="delivery-button" type="button" data-action="location" aria-label="Set delivery area">
+          <span class="delivery-pin" aria-hidden="true">⌖</span>
+          <span class="delivery-copy"><small>DELIVERING TO</small><strong id="delivery-label">Choose your area</strong></span>
+          <span class="chevron" aria-hidden="true">⌄</span>
+        </button>
+        <form class="search-form" id="search-form" role="search">
+          <span aria-hidden="true">⌕</span>
+          <input id="search-input" type="search" placeholder="Find something lovely..." aria-label="Search products">
+          <kbd>↵</kbd>
+        </form>
+        <nav class="header-actions" aria-label="Your account and basket">
+          <a class="account-link" href="#/account"><span aria-hidden="true">♙</span><span>Account</span></a>
+          <a class="basket-link" href="#/cart"><span aria-hidden="true">Bag</span><span class="basket-count" id="basket-count">0</span></a>
+        </nav>
+      </div>
+      <nav class="category-nav" aria-label="Shop departments">
+        <a href="#/category/produce">Fruit &amp; veg</a>
+        <a href="#/category/pantry">Pantry</a>
+        <a href="#/category/dairy">Dairy &amp; eggs</a>
+        <a href="#/category/snacks">Snacks</a>
+        <a href="#/category/drinks">Drinks</a>
+        <a href="#/offers">Good deals <span class="nav-spark">✳</span></a>
+      </nav>
+    </header>
+
+    <main id="app" tabindex="-1"></main>
+
+    <footer class="site-footer">
+      <div class="footer-main">
+        <a class="brand footer-brand" href="#/"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>pepto<span class="brand-period">.</span></span></a>
+        <p>Good things for everyday life.<br>Thoughtfully picked, brought to your door.</p>
+        <nav aria-label="Customer care"><a href="#/help">Help &amp; FAQs</a><a href="#/account">Your account</a><a href="#/offers">Latest offers</a></nav>
+        <span class="footer-note">Made for your neighbourhood <span aria-hidden="true">✳</span></span>
+      </div>
+      <div class="footer-bottom"><span>© 2026 Pepto Market</span><span>Demo storefront · No real orders are placed</span></div>
+    </footer>
+
+    <div id="modal-root"></div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>
