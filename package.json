@@ -1,0 +1,12 @@
+{
+  "name": "pepto-storefront",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pepto local storefront with a SQLite-backed demo API",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

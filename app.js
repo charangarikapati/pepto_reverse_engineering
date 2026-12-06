@@ -32,11 +32,10 @@ const modalRoot = document.querySelector("#modal-root");
 const toast = document.querySelector("#toast");
 const cartKey = "pepto-cart-v1";
 const locationKey = "pepto-location-v1";
-const accountKey = "pepto-account-v1";
-const ordersKey = "pepto-orders-v1";
 let cart = readCart();
-let account = readAccount();
-let orders = readOrders();
+let account = emptyAccount();
+let orders = [];
+let accountReady = false;
 let toastTimer;
 
 function emptyAccount() {
@@ -58,52 +57,62 @@ function readCart() {
   return parsed;
 }
 
-function readAccount() {
-  const saved = localStorage.getItem(accountKey);
-  if (!saved) return emptyAccount();
-  const parsed = JSON.parse(saved);
-  if (!parsed || typeof parsed !== "object" || !parsed.profile || !Array.isArray(parsed.addresses) || !Array.isArray(parsed.favorites)) {
-    throw new Error("Saved Pepto profile data is not valid.");
-  }
-  if (!["name", "email", "phone"].every((key) => typeof parsed.profile[key] === "string")) {
-    throw new Error("Saved Pepto profile fields are not valid.");
-  }
-  if (parsed.addresses.some((item) => !item || typeof item.id !== "string" || typeof item.label !== "string" || typeof item.address !== "string" || typeof item.isDefault !== "boolean")) {
-    throw new Error("Saved Pepto address data is not valid.");
-  }
-  if (parsed.favorites.some((id) => !products.some((product) => product.id === id))) {
-    throw new Error("Saved Pepto favorites contain an invalid product.");
-  }
-  return parsed;
-}
-
-function readOrders() {
-  const saved = localStorage.getItem(ordersKey);
-  if (!saved) return [];
-  const parsed = JSON.parse(saved);
-  if (!Array.isArray(parsed)) throw new Error("Saved Pepto order history is not valid.");
-  for (const order of parsed) {
-    if (!order || typeof order.id !== "string" || typeof order.createdAt !== "string" || !Number.isFinite(Date.parse(order.createdAt)) || typeof order.address !== "string" || !Array.isArray(order.items) || !Number.isFinite(order.total)) {
-      throw new Error("A saved Pepto order is not valid.");
-    }
-    if (order.items.some((item) => !products.some((product) => product.id === item.id) || !Number.isInteger(item.quantity) || item.quantity < 1 || !Number.isFinite(item.price))) {
-      throw new Error("A saved Pepto order contains an invalid item.");
-    }
-  }
-  return parsed;
-}
-
 function saveCart() {
   localStorage.setItem(cartKey, JSON.stringify(cart));
   updateBasketCount();
 }
 
-function saveAccount() {
-  localStorage.setItem(accountKey, JSON.stringify(account));
+async function apiRequest(url, options = {}) {
+  const headers = { Accept: "application/json" };
+  const request = { method: options.method || "GET", headers };
+  if (options.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    request.body = JSON.stringify(options.body);
+  }
+  const response = await fetch(url, request);
+  let result;
+  try {
+    result = await response.json();
+  } catch (error) {
+    throw new Error("The Pepto backend returned an invalid response.", { cause: error });
+  }
+  if (!response.ok) throw new Error(result.error || `The Pepto backend returned ${response.status}.`);
+  return result;
 }
 
-function saveOrders() {
-  localStorage.setItem(ordersKey, JSON.stringify(orders));
+async function saveAccount(nextAccount = account) {
+  return apiRequest("/api/account", { method: "PUT", body: nextAccount });
+}
+
+async function updateAccount(nextAccount, successMessage) {
+  const previous = account;
+  try {
+    account = await saveAccount(nextAccount);
+    renderRoute();
+    showToast(successMessage);
+  } catch (error) {
+    account = previous;
+    console.error("Could not save Pepto account data.", error);
+    renderRoute();
+    showToast("Couldn't save account data. Check that the local backend is running.");
+  }
+}
+
+async function loadAccountData() {
+  const [loadedAccount, loadedOrders] = await Promise.all([
+    apiRequest("/api/account"),
+    apiRequest("/api/orders")
+  ]);
+  account = loadedAccount;
+  orders = loadedOrders;
+  accountReady = true;
+  updateBasketCount();
+  renderRoute();
+}
+
+function renderBackendError(error) {
+  accountReady = false;
+  app.innerHTML = `<div class="page-shell"><div class="empty-state"><div class="empty-emoji" aria-hidden="true">⚠️</div><h1 class="page-title">Pepto's local backend isn't ready</h1><p>${escapeHTML(error.message)} Start the server with <code>npm start</code>, then try again.</p><button class="button-primary" type="button" data-action="retry-backend">Retry connection</button></div></div>`;
 }
 
 function isFavorite(id) {
@@ -271,7 +280,7 @@ function renderCheckout() {
       <label class="save-address-option"><input type="checkbox" name="saveAddress"> Save this address to my local Pepto profile</label>
       <div class="summary-line total"><span>Demo order total</span><span>${money(cartTotal())}</span></div>
       <button class="button-primary" type="submit">Place demo order <span aria-hidden="true">→</span></button>
-      <p class="fine-print">Demo only: profile and order history stay in this browser. Nothing is sent to a server; no payment is taken or delivery arranged. Clear saved data from Account → Settings.</p>
+      <p class="fine-print">Demo only: profile and order history are stored in SQLite on this computer. Nothing is sent to an external server; no payment is taken or delivery arranged. Clear saved data from Account → Settings.</p>
     </form>
   </div>`;
   const savedAddressSelect = document.querySelector("#saved-address-select");
@@ -310,7 +319,7 @@ function renderAccount() {
   const recentOrders = orders.slice(0, 2);
   app.innerHTML = `<div class="page-shell info-page account-page">${accountHeader("Your profile", "profile")}
     <div class="account-overview">
-      <section class="info-card"><h2>Your details</h2><p>Saved only in this browser. Pepto has no sign-in service in this demo.</p>
+      <section class="info-card"><h2>Your details</h2><p>Saved in the local SQLite database. Pepto has no sign-in service in this demo.</p>
         <form id="profile-form" class="profile-form">
           <div class="field"><label for="profile-name">Name</label><input id="profile-name" name="name" autocomplete="name" value="${escapeHTML(account.profile.name)}" required></div>
           <div class="field"><label for="profile-email">Email</label><input id="profile-email" name="email" type="email" autocomplete="email" value="${escapeHTML(account.profile.email)}"></div>
@@ -331,7 +340,7 @@ function renderAccount() {
 
 function renderOrders() {
   app.innerHTML = `<div class="page-shell info-page account-page">${accountHeader("Past orders", "orders")}<p class="account-note">These are local demo checkouts, not real deliveries.</p>
-    ${orders.length ? orders.map(orderCard).join("") : `<div class="empty-state compact-empty"><div class="empty-emoji" aria-hidden="true">🧾</div><h2>No orders just yet</h2><p>Once you complete a demo checkout, its summary will be kept here in this browser.</p><a class="button-primary" href="#/">Explore Pepto</a></div>`}
+    ${orders.length ? orders.map(orderCard).join("") : `<div class="empty-state compact-empty"><div class="empty-emoji" aria-hidden="true">🧾</div><h2>No orders just yet</h2><p>Once you complete a demo checkout, its summary will be stored in this computer's SQLite database.</p><a class="button-primary" href="#/">Explore Pepto</a></div>`}
   </div>`;
 }
 
@@ -358,7 +367,7 @@ function renderAddresses() {
     <div class="address-actions">${address.isDefault ? "" : `<button class="button-secondary" type="button" data-action="default-address" data-id="${escapeHTML(address.id)}">Make default</button>`}<button class="button-secondary remove-button" type="button" data-action="remove-address" data-id="${escapeHTML(address.id)}">Remove</button></div>
   </article>`).join("");
   app.innerHTML = `<div class="page-shell info-page account-page">${accountHeader("Saved addresses", "addresses")}
-    <p class="account-note">Addresses are stored in this browser and can be removed at any time.</p>
+    <p class="account-note">Addresses are stored in the local SQLite database and can be removed at any time.</p>
     ${cards || `<div class="empty-state compact-empty"><div class="empty-emoji" aria-hidden="true">⌖</div><h2>No saved addresses</h2><p>Add an address for your next demo checkout.</p></div>`}
     <section class="info-card address-form-card"><h2>Add an address</h2><form id="address-form">
       <div class="field"><label for="address-label">Address label</label><input id="address-label" name="label" placeholder="Home, work..." required></div>
@@ -378,7 +387,7 @@ function renderFavorites() {
 
 function renderAccountSettings() {
   app.innerHTML = `<div class="page-shell info-page account-page">${accountHeader("Account settings", "settings")}
-    <section class="info-card"><h2>Your local Pepto data</h2><p>Profile details, saved addresses, favorites, and demo orders are stored in this browser only. They are not synced to an account or sent to a server.</p>
+    <section class="info-card"><h2>Your local Pepto data</h2><p>Profile details, saved addresses, favorites, and demo orders are stored in SQLite on this computer. They are not synced to an account or sent to an external server.</p>
       <button class="button-secondary remove-button" type="button" data-action="confirm-clear-account">Clear profile and order history</button>
     </section>
   </div>`;
@@ -387,7 +396,7 @@ function renderAccountSettings() {
 function showClearAccountDialog() {
   modalRoot.innerHTML = `<div class="modal-backdrop" data-action="close-modal"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="clear-account-title">
     <button class="modal-close" type="button" data-action="close-modal" aria-label="Close">×</button>
-    <h2 id="clear-account-title">Clear your Pepto account data?</h2><p>This removes your saved profile, addresses, favorites and demo order history from this browser. Your shopping bag will stay as it is.</p>
+    <h2 id="clear-account-title">Clear your Pepto account data?</h2><p>This removes your saved profile, addresses, favorites and demo order history from the local database. Your shopping bag will stay as it is.</p>
     <form id="clear-account-form"><button class="button-primary remove-button" type="submit">Clear account data</button></form>
   </section></div>`;
 }
@@ -407,14 +416,14 @@ function renderOffers() {
 function renderHelp() {
   app.innerHTML = `<div class="page-shell info-page"><p class="breadcrumb"><a href="#/">Home</a>　/　Help</p><h1 class="page-title">A little help goes a long way</h1>
     <article class="info-card"><h2>How does Pepto work?</h2><p>Explore the departments, add what you like to your bag, and follow the demo checkout. This sample site does not connect to a store or delivery service.</p></article>
-    <article class="info-card"><h2>Can I place a real order?</h2><p>No. Pepto is a local storefront prototype. It does not accept payment or send your personal information to a server.</p></article>
+    <article class="info-card"><h2>Can I place a real order?</h2><p>No. Pepto is a local storefront prototype. It stores profile and demo order data in local SQLite; it does not accept payment or send your personal information to an external server.</p></article>
     <article class="info-card"><h2>How do I change my delivery area?</h2><p>Use “Choose your area” in the header to set a neighbourhood label for this browser.</p></article>
   </div>`;
 }
 
 function renderConfirmation() {
   const latestOrder = orders[0];
-  app.innerHTML = `<div class="page-shell"><section class="confirmation"><div class="checkmark" aria-hidden="true">✓</div><h1>All set, neighbour!</h1><p>${latestOrder ? `Demo order ${escapeHTML(latestOrder.id)} has been saved in this browser.` : "Your demo checkout is complete."} No real order was placed and no payment was taken.</p>${latestOrder ? `<a class="button-secondary" href="#/account/orders/${encodeURIComponent(latestOrder.id)}">View order details</a> ` : ""}<a class="button-primary" href="#/">Back to the shelves <span aria-hidden="true">→</span></a></section></div>`;
+  app.innerHTML = `<div class="page-shell"><section class="confirmation"><div class="checkmark" aria-hidden="true">✓</div><h1>All set, neighbour!</h1><p>${latestOrder ? `Demo order ${escapeHTML(latestOrder.id)} has been saved in SQLite on this computer.` : "Your demo checkout is complete."} No real order was placed and no payment was taken.</p>${latestOrder ? `<a class="button-secondary" href="#/account/orders/${encodeURIComponent(latestOrder.id)}">View order details</a> ` : ""}<a class="button-primary" href="#/">Back to the shelves <span aria-hidden="true">→</span></a></section></div>`;
 }
 
 function renderNotFound() {
@@ -478,11 +487,10 @@ function changeQuantity(id, amount) {
   renderRoute();
 }
 
-function toggleFavorite(id) {
-  account.favorites = isFavorite(id) ? account.favorites.filter((item) => item !== id) : [...account.favorites, id];
-  saveAccount();
-  renderRoute();
-  showToast(isFavorite(id) ? "Added to favorites" : "Removed from favorites");
+async function toggleFavorite(id) {
+  const wasFavorite = isFavorite(id);
+  const favorites = wasFavorite ? account.favorites.filter((item) => item !== id) : [...account.favorites, id];
+  await updateAccount({ ...account, favorites }, wasFavorite ? "Removed from favorites" : "Added to favorites");
 }
 
 function reorder(id) {
@@ -508,7 +516,7 @@ function showLocationModal() {
   modalRoot.querySelector("#location-input").focus();
 }
 
-document.addEventListener("click", (event) => {
+document.addEventListener("click", async (event) => {
   const routeLink = event.target.closest("[data-route]");
   if (routeLink) {
     setRoute(routeLink.dataset.route);
@@ -519,7 +527,7 @@ document.addEventListener("click", (event) => {
   const { action, id } = control.dataset;
   if (action === "add" || action === "increase") changeQuantity(id, 1);
   else if (action === "decrease") changeQuantity(id, -1);
-  else if (action === "toggle-favorite") toggleFavorite(id);
+  else if (action === "toggle-favorite") await toggleFavorite(id);
   else if (action === "reorder") reorder(id);
   else if (action === "default-address") {
     if (!account.addresses.some((address) => address.id === id)) {
@@ -527,9 +535,8 @@ document.addEventListener("click", (event) => {
       showToast("That address could not be found");
       return;
     }
-    account.addresses = account.addresses.map((address) => ({ ...address, isDefault: address.id === id }));
-    saveAccount();
-    renderRoute();
+    const addresses = account.addresses.map((address) => ({ ...address, isDefault: address.id === id }));
+    await updateAccount({ ...account, addresses }, "Default address updated");
   }
   else if (action === "remove-address") {
     const removed = account.addresses.find((address) => address.id === id);
@@ -538,14 +545,20 @@ document.addEventListener("click", (event) => {
       showToast("That address could not be found");
       return;
     }
-    account.addresses = account.addresses.filter((address) => address.id !== id);
-    if (removed.isDefault && account.addresses.length) account.addresses[0].isDefault = true;
-    saveAccount();
-    renderRoute();
-    showToast("Address removed");
+    const addresses = account.addresses.filter((address) => address.id !== id);
+    if (removed.isDefault && addresses.length) addresses[0].isDefault = true;
+    await updateAccount({ ...account, addresses }, "Address removed");
   }
   else if (action === "location") showLocationModal();
   else if (action === "confirm-clear-account") showClearAccountDialog();
+  else if (action === "retry-backend") {
+    try {
+      await loadAccountData();
+    } catch (error) {
+      console.error("Could not connect to the Pepto backend.", error);
+      renderBackendError(error);
+    }
+  }
   else if (action === "close-modal" && event.target === control) modalRoot.innerHTML = "";
   else if (action === "copy-code") {
     const code = control.dataset.code;
@@ -560,7 +573,7 @@ document.addEventListener("click", (event) => {
   }
 });
 
-document.addEventListener("submit", (event) => {
+document.addEventListener("submit", async (event) => {
   const form = event.target;
   if (form.id === "search-form") {
     event.preventDefault();
@@ -578,49 +591,58 @@ document.addEventListener("submit", (event) => {
   } else if (form.id === "checkout-form") {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(form).entries());
-    account.profile = { ...account.profile, name: values.name.trim(), phone: values.phone.trim() };
+    const nextAccount = {
+      ...account,
+      profile: { ...account.profile, name: values.name.trim(), phone: values.phone.trim() }
+    };
     if (values.saveAddress && !account.addresses.some((address) => address.address.toLocaleLowerCase() === values.address.trim().toLocaleLowerCase())) {
       const hasDefault = account.addresses.some((address) => address.isDefault);
-      account.addresses.push({ id: createId("address"), label: "Home", address: values.address.trim(), isDefault: !hasDefault });
+      nextAccount.addresses = [
+        ...account.addresses,
+        { id: createId("address"), label: "Home", address: values.address.trim(), isDefault: !hasDefault }
+      ];
     }
-    const order = {
-      id: createId("PPT"),
-      createdAt: new Date().toISOString(),
-      address: values.address.trim(),
-      items: cartItems().map(({ product, quantity }) => ({ id: product.id, quantity, price: product.price })),
-      total: cartTotal()
-    };
-    orders.unshift(order);
-    saveAccount();
-    saveOrders();
-    cart = {};
-    saveCart();
-    setRoute("#/order-confirmation");
+    try {
+      account = await saveAccount(nextAccount);
+      const order = await apiRequest("/api/orders", {
+        method: "POST",
+        body: { address: values.address.trim(), items: cartItems().map(({ product, quantity }) => ({ id: product.id, quantity })) }
+      });
+      orders = [order, ...orders];
+      cart = {};
+      saveCart();
+      setRoute("#/order-confirmation");
+    } catch (error) {
+      console.error("Could not complete the Pepto demo checkout.", error);
+      showToast("Couldn't save this demo order. Your bag is still here.");
+    }
   } else if (form.id === "profile-form") {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(form).entries());
-    account.profile = { name: values.name.trim(), email: values.email.trim(), phone: values.phone.trim() };
-    saveAccount();
-    renderRoute();
-    showToast("Profile saved in this browser");
+    await updateAccount({
+      ...account,
+      profile: { name: values.name.trim(), email: values.email.trim(), phone: values.phone.trim() }
+    }, "Profile saved in SQLite");
   } else if (form.id === "address-form") {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(form).entries());
     const isDefault = Boolean(values.isDefault) || !account.addresses.some((address) => address.isDefault);
-    account.addresses = account.addresses.map((address) => ({ ...address, isDefault: isDefault ? false : address.isDefault }));
-    account.addresses.push({ id: createId("address"), label: values.label.trim(), address: values.address.trim(), isDefault });
-    saveAccount();
-    renderRoute();
-    showToast("Address saved in this browser");
+    const addresses = account.addresses.map((address) => ({ ...address, isDefault: isDefault ? false : address.isDefault }));
+    addresses.push({ id: createId("address"), label: values.label.trim(), address: values.address.trim(), isDefault });
+    await updateAccount({ ...account, addresses }, "Address saved in SQLite");
   } else if (form.id === "clear-account-form") {
     event.preventDefault();
-    localStorage.removeItem(accountKey);
-    localStorage.removeItem(ordersKey);
-    account = emptyAccount();
-    orders = [];
-    modalRoot.innerHTML = "";
-    renderRoute();
-    showToast("Profile and order history cleared");
+    try {
+      await apiRequest("/api/account", { method: "DELETE" });
+      account = emptyAccount();
+      orders = [];
+      modalRoot.innerHTML = "";
+      renderRoute();
+      showToast("Profile and order history cleared from SQLite");
+    } catch (error) {
+      console.error("Could not clear Pepto account data.", error);
+      showToast("Couldn't clear account data. Check that the local backend is running.");
+    }
   }
 });
 
@@ -632,8 +654,14 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-window.addEventListener("hashchange", renderRoute);
+window.addEventListener("hashchange", () => {
+  if (accountReady) renderRoute();
+});
 const savedLocation = localStorage.getItem(locationKey);
 if (savedLocation) document.querySelector("#delivery-label").textContent = savedLocation;
 updateBasketCount();
-renderRoute();
+app.innerHTML = `<div class="page-shell"><div class="empty-state"><div class="empty-emoji" aria-hidden="true">✳</div><h1 class="page-title">Warming up the Pepto shelves…</h1></div></div>`;
+loadAccountData().catch((error) => {
+  console.error("Could not load Pepto account data.", error);
+  renderBackendError(error);
+});
