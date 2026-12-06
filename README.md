@@ -26,7 +26,9 @@ Open <http://127.0.0.1:3000>. The server binds to loopback only and creates
 
 The workflow builds the files in `public/` and deploys them whenever `main` is
 updated. In the repository's **Settings → Pages**, choose **GitHub Actions** as
-the deployment source. The build is also available locally with:
+the deployment source for the clean root URL. If Pages is still configured to
+publish from the branch root, `index.html` redirects visitors to the storefront
+under `public/`. The build is also available locally with:
 
 ```powershell
 npm run build:pages
