@@ -589,7 +589,11 @@ document.addEventListener("submit", async (event) => {
     modalRoot.innerHTML = "";
     showToast("Neighbourhood saved in this browser");
   } else if (form.id === "checkout-form") {
+    if (form.dataset.submitting === "true") return;
     event.preventDefault();
+    const submitButton = form.querySelector('button[type="submit"]');
+    form.dataset.submitting = "true";
+    submitButton.disabled = true;
     const values = Object.fromEntries(new FormData(form).entries());
     const nextAccount = {
       ...account,
@@ -612,9 +616,15 @@ document.addEventListener("submit", async (event) => {
       cart = {};
       saveCart();
       setRoute("#/order-confirmation");
+      showToast(`Demo order ${order.id} saved in SQLite`);
     } catch (error) {
       console.error("Could not complete the Pepto demo checkout.", error);
       showToast("Couldn't save this demo order. Your bag is still here.");
+    } finally {
+      if (form.isConnected) {
+        delete form.dataset.submitting;
+        submitButton.disabled = false;
+      }
     }
   } else if (form.id === "profile-form") {
     event.preventDefault();

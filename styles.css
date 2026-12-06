@@ -66,6 +66,7 @@ button { color: inherit; }
 .button-primary, .button-secondary { min-height: 45px; display: inline-flex; justify-content: center; align-items: center; gap: 9px; border: 0; border-radius: 7px; padding: 0 19px; font-size: 12px; font-weight: 700; cursor: pointer; transition: transform .18s, background .18s, box-shadow .18s; }
 .button-primary { background: var(--green); color: white; }
 .button-primary:hover { transform: translateY(-2px); background: var(--green-dark); box-shadow: 0 7px 15px rgb(25 63 48 / 18%); }
+.button-primary:disabled { opacity: .65; cursor: wait; transform: none; box-shadow: none; }
 .button-secondary { border: 1px solid var(--line); background: var(--white); color: var(--ink); }
 .button-secondary:hover { border-color: #9eb69a; }
 .hero-art { position: relative; min-height: 360px; overflow: hidden; }
