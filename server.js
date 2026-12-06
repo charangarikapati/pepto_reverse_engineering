@@ -328,10 +328,10 @@ async function handleApi(request, response, url) {
 }
 
 const staticFiles = new Map([
-  ["/", ["index.html", "text/html; charset=utf-8"]],
-  ["/index.html", ["index.html", "text/html; charset=utf-8"]],
-  ["/styles.css", ["styles.css", "text/css; charset=utf-8"]],
-  ["/app.js", ["app.js", "text/javascript; charset=utf-8"]]
+  ["/", ["public/index.html", "text/html; charset=utf-8"]],
+  ["/index.html", ["public/index.html", "text/html; charset=utf-8"]],
+  ["/css/styles.css", ["public/css/styles.css", "text/css; charset=utf-8"]],
+  ["/js/app.js", ["public/js/app.js", "text/javascript; charset=utf-8"]]
 ]);
 
 const server = http.createServer(async (request, response) => {
