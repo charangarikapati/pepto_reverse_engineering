@@ -331,6 +331,7 @@ const staticFiles = new Map([
   ["/", ["public/index.html", "text/html; charset=utf-8"]],
   ["/index.html", ["public/index.html", "text/html; charset=utf-8"]],
   ["/css/styles.css", ["public/css/styles.css", "text/css; charset=utf-8"]],
+  ["/js/config.js", ["public/js/config.js", "text/javascript; charset=utf-8"]],
   ["/js/app.js", ["public/js/app.js", "text/javascript; charset=utf-8"]]
 ]);
 

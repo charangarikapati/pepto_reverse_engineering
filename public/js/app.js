@@ -32,6 +32,8 @@ const modalRoot = document.querySelector("#modal-root");
 const toast = document.querySelector("#toast");
 const cartKey = "pepto-cart-v1";
 const locationKey = "pepto-location-v1";
+const accountKey = "pepto-account-v1";
+const ordersKey = "pepto-orders-v1";
 let cart = readCart();
 let account = emptyAccount();
 let orders = [];
@@ -40,6 +42,34 @@ let toastTimer;
 
 function emptyAccount() {
   return { profile: { name: "", email: "", phone: "" }, addresses: [], favorites: [] };
+}
+
+function usesBrowserStorage() {
+  return window.PEPTO_CONFIG && window.PEPTO_CONFIG.storage === "browser";
+}
+
+function storageDescription() {
+  return usesBrowserStorage() ? "this browser's local storage" : "SQLite on this computer";
+}
+
+function readBrowserData(key, fallback, isValid) {
+  const saved = localStorage.getItem(key);
+  if (!saved) return fallback;
+
+  let value;
+  try {
+    value = JSON.parse(saved);
+  } catch (error) {
+    throw new Error("Saved Pepto account data is not valid JSON.", { cause: error });
+  }
+  if (!isValid(value)) throw new Error("Saved Pepto account data has an invalid shape.");
+  return value;
+}
+
+function isStoredOrders(value) {
+  return Array.isArray(value) && value.every((order) =>
+    order && typeof order.id === "string" && Array.isArray(order.items)
+  );
 }
 
 function readCart() {
@@ -62,9 +92,63 @@ function saveCart() {
   updateBasketCount();
 }
 
+function browserApiRequest(url, method, body) {
+  if (url === "/api/account" && method === "GET") {
+    return readBrowserData(accountKey, emptyAccount(), (value) =>
+      value && typeof value === "object" && value.profile && Array.isArray(value.addresses) && Array.isArray(value.favorites)
+    );
+  }
+  if (url === "/api/account" && method === "PUT") {
+    if (!body || typeof body !== "object" || !body.profile || !Array.isArray(body.addresses) || !Array.isArray(body.favorites)) {
+      throw new Error("Account data is invalid.");
+    }
+    localStorage.setItem(accountKey, JSON.stringify(body));
+    return body;
+  }
+  if (url === "/api/account" && method === "DELETE") {
+    localStorage.removeItem(accountKey);
+    localStorage.removeItem(ordersKey);
+    return { ok: true };
+  }
+  if (url === "/api/orders" && method === "GET") {
+    return readBrowserData(ordersKey, [], isStoredOrders);
+  }
+  if (url === "/api/orders" && method === "POST") {
+    if (!body || typeof body.address !== "string" || !body.address.trim() || !Array.isArray(body.items) || !body.items.length) {
+      throw new Error("Order details are invalid.");
+    }
+    const seen = new Set();
+    const items = body.items.map((item) => {
+      const product = item && products.find((entry) => entry.id === item.id);
+      if (!product || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 99 || seen.has(item.id)) {
+        throw new Error("Order items are invalid.");
+      }
+      seen.add(item.id);
+      return { id: product.id, quantity: item.quantity, price: product.price };
+    });
+    const randomId = window.crypto && typeof window.crypto.randomUUID === "function"
+      ? window.crypto.randomUUID()
+      : `${Math.random().toString(36).slice(2)}-${Date.now()}`;
+    const order = {
+      id: `PPT-${randomId.slice(0, 8).toUpperCase()}`,
+      createdAt: new Date().toISOString(),
+      address: body.address.trim(),
+      items,
+      total: items.reduce((total, item) => total + item.price * item.quantity, 0)
+    };
+    const savedOrders = readBrowserData(ordersKey, [], isStoredOrders);
+    localStorage.setItem(ordersKey, JSON.stringify([order, ...savedOrders]));
+    return order;
+  }
+  throw new Error(`Unsupported Pepto browser-storage request: ${method} ${url}`);
+}
+
 async function apiRequest(url, options = {}) {
+  const method = options.method || "GET";
+  if (usesBrowserStorage()) return browserApiRequest(url, method, options.body);
+
   const headers = { Accept: "application/json" };
-  const request = { method: options.method || "GET", headers };
+  const request = { method, headers };
   if (options.body !== undefined) {
     headers["Content-Type"] = "application/json";
     request.body = JSON.stringify(options.body);
@@ -94,7 +178,9 @@ async function updateAccount(nextAccount, successMessage) {
     account = previous;
     console.error("Could not save Pepto account data.", error);
     renderRoute();
-    showToast("Couldn't save account data. Check that the local backend is running.");
+    showToast(usesBrowserStorage()
+      ? "Couldn't save account data in this browser."
+      : "Couldn't save account data. Check that the local backend is running.");
   }
 }
 
@@ -112,7 +198,11 @@ async function loadAccountData() {
 
 function renderBackendError(error) {
   accountReady = false;
-  app.innerHTML = `<div class="page-shell"><div class="empty-state"><div class="empty-emoji" aria-hidden="true">⚠️</div><h1 class="page-title">Pepto's local backend isn't ready</h1><p>${escapeHTML(error.message)} Start the server with <code>npm start</code>, then try again.</p><button class="button-primary" type="button" data-action="retry-backend">Retry connection</button></div></div>`;
+  const title = usesBrowserStorage() ? "Pepto couldn't load this browser's saved data" : "Pepto's local backend isn't ready";
+  const instruction = usesBrowserStorage()
+    ? "Check that browser storage is enabled, then try again."
+    : "Start the server with <code>npm start</code>, then try again.";
+  app.innerHTML = `<div class="page-shell"><div class="empty-state"><div class="empty-emoji" aria-hidden="true">⚠️</div><h1 class="page-title">${title}</h1><p>${escapeHTML(error.message)} ${instruction}</p><button class="button-primary" type="button" data-action="retry-backend">Retry connection</button></div></div>`;
 }
 
 function isFavorite(id) {
@@ -280,7 +370,7 @@ function renderCheckout() {
       <label class="save-address-option"><input type="checkbox" name="saveAddress"> Save this address to my local Pepto profile</label>
       <div class="summary-line total"><span>Demo order total</span><span>${money(cartTotal())}</span></div>
       <button class="button-primary" type="submit">Place demo order <span aria-hidden="true">→</span></button>
-      <p class="fine-print">Demo only: profile and order history are stored in SQLite on this computer. Nothing is sent to an external server; no payment is taken or delivery arranged. Clear saved data from Account → Settings.</p>
+      <p class="fine-print">Demo only: profile and order history are stored in ${escapeHTML(storageDescription())}. Nothing is sent to an external server; no payment is taken or delivery arranged. Clear saved data from Account → Settings.</p>
     </form>
   </div>`;
   const savedAddressSelect = document.querySelector("#saved-address-select");
@@ -319,7 +409,7 @@ function renderAccount() {
   const recentOrders = orders.slice(0, 2);
   app.innerHTML = `<div class="page-shell info-page account-page">${accountHeader("Your profile", "profile")}
     <div class="account-overview">
-      <section class="info-card"><h2>Your details</h2><p>Saved in the local SQLite database. Pepto has no sign-in service in this demo.</p>
+      <section class="info-card"><h2>Your details</h2><p>Saved in ${escapeHTML(storageDescription())}. Pepto has no sign-in service in this demo.</p>
         <form id="profile-form" class="profile-form">
           <div class="field"><label for="profile-name">Name</label><input id="profile-name" name="name" autocomplete="name" value="${escapeHTML(account.profile.name)}" required></div>
           <div class="field"><label for="profile-email">Email</label><input id="profile-email" name="email" type="email" autocomplete="email" value="${escapeHTML(account.profile.email)}"></div>
@@ -340,7 +430,7 @@ function renderAccount() {
 
 function renderOrders() {
   app.innerHTML = `<div class="page-shell info-page account-page">${accountHeader("Past orders", "orders")}<p class="account-note">These are local demo checkouts, not real deliveries.</p>
-    ${orders.length ? orders.map(orderCard).join("") : `<div class="empty-state compact-empty"><div class="empty-emoji" aria-hidden="true">🧾</div><h2>No orders just yet</h2><p>Once you complete a demo checkout, its summary will be stored in this computer's SQLite database.</p><a class="button-primary" href="#/">Explore Pepto</a></div>`}
+    ${orders.length ? orders.map(orderCard).join("") : `<div class="empty-state compact-empty"><div class="empty-emoji" aria-hidden="true">🧾</div><h2>No orders just yet</h2><p>Once you complete a demo checkout, its summary will be stored in ${escapeHTML(storageDescription())}.</p><a class="button-primary" href="#/">Explore Pepto</a></div>`}
   </div>`;
 }
 
@@ -367,7 +457,7 @@ function renderAddresses() {
     <div class="address-actions">${address.isDefault ? "" : `<button class="button-secondary" type="button" data-action="default-address" data-id="${escapeHTML(address.id)}">Make default</button>`}<button class="button-secondary remove-button" type="button" data-action="remove-address" data-id="${escapeHTML(address.id)}">Remove</button></div>
   </article>`).join("");
   app.innerHTML = `<div class="page-shell info-page account-page">${accountHeader("Saved addresses", "addresses")}
-    <p class="account-note">Addresses are stored in the local SQLite database and can be removed at any time.</p>
+    <p class="account-note">Addresses are stored in ${escapeHTML(storageDescription())} and can be removed at any time.</p>
     ${cards || `<div class="empty-state compact-empty"><div class="empty-emoji" aria-hidden="true">⌖</div><h2>No saved addresses</h2><p>Add an address for your next demo checkout.</p></div>`}
     <section class="info-card address-form-card"><h2>Add an address</h2><form id="address-form">
       <div class="field"><label for="address-label">Address label</label><input id="address-label" name="label" placeholder="Home, work..." required></div>
@@ -387,7 +477,7 @@ function renderFavorites() {
 
 function renderAccountSettings() {
   app.innerHTML = `<div class="page-shell info-page account-page">${accountHeader("Account settings", "settings")}
-    <section class="info-card"><h2>Your local Pepto data</h2><p>Profile details, saved addresses, favorites, and demo orders are stored in SQLite on this computer. They are not synced to an account or sent to an external server.</p>
+    <section class="info-card"><h2>Your local Pepto data</h2><p>Profile details, saved addresses, favorites, and demo orders are stored in ${escapeHTML(storageDescription())}. They are not synced to an account or sent to an external server.</p>
       <button class="button-secondary remove-button" type="button" data-action="confirm-clear-account">Clear profile and order history</button>
     </section>
   </div>`;
@@ -396,7 +486,7 @@ function renderAccountSettings() {
 function showClearAccountDialog() {
   modalRoot.innerHTML = `<div class="modal-backdrop" data-action="close-modal"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="clear-account-title">
     <button class="modal-close" type="button" data-action="close-modal" aria-label="Close">×</button>
-    <h2 id="clear-account-title">Clear your Pepto account data?</h2><p>This removes your saved profile, addresses, favorites and demo order history from the local database. Your shopping bag will stay as it is.</p>
+    <h2 id="clear-account-title">Clear your Pepto account data?</h2><p>This removes your saved profile, addresses, favorites and demo order history from ${escapeHTML(storageDescription())}. Your shopping bag will stay as it is.</p>
     <form id="clear-account-form"><button class="button-primary remove-button" type="submit">Clear account data</button></form>
   </section></div>`;
 }
@@ -416,14 +506,14 @@ function renderOffers() {
 function renderHelp() {
   app.innerHTML = `<div class="page-shell info-page"><p class="breadcrumb"><a href="#/">Home</a>　/　Help</p><h1 class="page-title">A little help goes a long way</h1>
     <article class="info-card"><h2>How does Pepto work?</h2><p>Explore the departments, add what you like to your bag, and follow the demo checkout. This sample site does not connect to a store or delivery service.</p></article>
-    <article class="info-card"><h2>Can I place a real order?</h2><p>No. Pepto is a local storefront prototype. It stores profile and demo order data in local SQLite; it does not accept payment or send your personal information to an external server.</p></article>
+    <article class="info-card"><h2>Can I place a real order?</h2><p>No. Pepto is a demo storefront. It stores profile and demo order data in ${escapeHTML(storageDescription())}; it does not accept payment or arrange delivery.</p></article>
     <article class="info-card"><h2>How do I change my delivery area?</h2><p>Use “Choose your area” in the header to set a neighbourhood label for this browser.</p></article>
   </div>`;
 }
 
 function renderConfirmation() {
   const latestOrder = orders[0];
-  app.innerHTML = `<div class="page-shell"><section class="confirmation"><div class="checkmark" aria-hidden="true">✓</div><h1>All set, neighbour!</h1><p>${latestOrder ? `Demo order ${escapeHTML(latestOrder.id)} has been saved in SQLite on this computer.` : "Your demo checkout is complete."} No real order was placed and no payment was taken.</p>${latestOrder ? `<a class="button-secondary" href="#/account/orders/${encodeURIComponent(latestOrder.id)}">View order details</a> ` : ""}<a class="button-primary" href="#/">Back to the shelves <span aria-hidden="true">→</span></a></section></div>`;
+  app.innerHTML = `<div class="page-shell"><section class="confirmation"><div class="checkmark" aria-hidden="true">✓</div><h1>All set, neighbour!</h1><p>${latestOrder ? `Demo order ${escapeHTML(latestOrder.id)} has been saved in ${escapeHTML(storageDescription())}.` : "Your demo checkout is complete."} No real order was placed and no payment was taken.</p>${latestOrder ? `<a class="button-secondary" href="#/account/orders/${encodeURIComponent(latestOrder.id)}">View order details</a> ` : ""}<a class="button-primary" href="#/">Back to the shelves <span aria-hidden="true">→</span></a></section></div>`;
 }
 
 function renderNotFound() {
@@ -616,7 +706,7 @@ document.addEventListener("submit", async (event) => {
       cart = {};
       saveCart();
       setRoute("#/order-confirmation");
-      showToast(`Demo order ${order.id} saved in SQLite`);
+      showToast(`Demo order ${order.id} saved in ${storageDescription()}`);
     } catch (error) {
       console.error("Could not complete the Pepto demo checkout.", error);
       showToast("Couldn't save this demo order. Your bag is still here.");
@@ -632,14 +722,14 @@ document.addEventListener("submit", async (event) => {
     await updateAccount({
       ...account,
       profile: { name: values.name.trim(), email: values.email.trim(), phone: values.phone.trim() }
-    }, "Profile saved in SQLite");
+    }, `Profile saved in ${storageDescription()}`);
   } else if (form.id === "address-form") {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(form).entries());
     const isDefault = Boolean(values.isDefault) || !account.addresses.some((address) => address.isDefault);
     const addresses = account.addresses.map((address) => ({ ...address, isDefault: isDefault ? false : address.isDefault }));
     addresses.push({ id: createId("address"), label: values.label.trim(), address: values.address.trim(), isDefault });
-    await updateAccount({ ...account, addresses }, "Address saved in SQLite");
+    await updateAccount({ ...account, addresses }, `Address saved in ${storageDescription()}`);
   } else if (form.id === "clear-account-form") {
     event.preventDefault();
     try {
@@ -648,10 +738,12 @@ document.addEventListener("submit", async (event) => {
       orders = [];
       modalRoot.innerHTML = "";
       renderRoute();
-      showToast("Profile and order history cleared from SQLite");
+      showToast(`Profile and order history cleared from ${storageDescription()}`);
     } catch (error) {
       console.error("Could not clear Pepto account data.", error);
-      showToast("Couldn't clear account data. Check that the local backend is running.");
+      showToast(usesBrowserStorage()
+        ? "Couldn't clear account data in this browser."
+        : "Couldn't clear account data. Check that the local backend is running.");
     }
   }
 });
